@@ -79,6 +79,20 @@ function createBridgeClient({
       const { id } = msg;
       if (!id) return;
 
+      const no = richiestaNonAmmessa(msg, elencoPwa());
+      if (no) {
+        console.warn(`[bridge-client] rifiutata ${String(msg.method)} ${String(msg.path).slice(0, 120)}: ${no}`);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            id,
+            status:  403,
+            headers: { 'content-type': 'application/json' },
+            body:    JSON.stringify({ error: 'non_ammessa_dal_ponte', motivo: no }),
+          }));
+        }
+        return;
+      }
+
       try {
         const result = await forwardToHub(hubUrl, msg);
         if (ws.readyState === WebSocket.OPEN) {
@@ -122,6 +136,61 @@ function createBridgeClient({
   return { stop };
 }
 
+// ── Cosa il ponte lascia passare (27/11/2026) ────────────────────────────────
+//
+// Fino al 27/11 questo client inoltrava all'Hub OGNI percorso che arrivava dal
+// VPS, e costruiva l'indirizzo con `hubUrl + path`: un percorso come
+// `@192.168.1.1/` mandava la richiesta a un'altra macchina della LAN di casa.
+// Il VPS trasporta, non decide: la regola si fa rispettare QUI, sul Pi.
+//
+// Passano solo:
+//   - le letture (GET, HEAD) sotto /api/hub/ — chi può leggere cosa lo dice l'Hub;
+//   - le scritture della PWA, dall'elenco che la PWA stessa usa
+//     (mario-web/src/lib/scritture.json, letto dalla copia sul Pi: un elenco,
+//     due lettori — non una seconda copia che diverge);
+//   - verso il Brain (/api/hub/brain/…) i metodi della sua rotta nella PWA.
+// Senza elenco leggibile passano solo le letture, e lo si dice nel log.
+
+const ELENCO_DEFAULT = require('path').join(__dirname, '..', 'mario-web', 'src', 'lib', 'scritture.json');
+let _elenco;
+let _avvisato = false;
+
+function elencoPwa(file = process.env.MARIO_SCRITTURE_PWA || ELENCO_DEFAULT) {
+  if (_elenco !== undefined) return _elenco;
+  try {
+    const grezzo = JSON.parse(require('fs').readFileSync(file, 'utf8'));
+    _elenco = {
+      brain:      (grezzo.brain || []).map(String),
+      scritture:  (grezzo.scritture || []).map(([m, re]) => [String(m), new RegExp(re)]),
+    };
+  } catch (err) {
+    if (!_avvisato) {
+      console.error(`[bridge-client] elenco delle scritture illeggibile (${file}): ${err.message} — dal ponte solo letture`);
+      _avvisato = true;
+    }
+    _elenco = { brain: [], scritture: [] };
+  }
+  return _elenco;
+}
+
+const LETTURE = new Set(['GET', 'HEAD']);
+
+/** Il motivo per cui una richiesta dal VPS non passa, o `null` se passa. */
+function richiestaNonAmmessa(msg, elenco) {
+  const method = String(msg.method || 'GET').toUpperCase();
+  const path   = msg.path;
+  if (typeof path !== 'string') return 'percorso mancante';
+  const [percorso] = path.split('?');
+  if (!percorso.startsWith('/api/hub/')) return 'fuori da /api/hub/';
+  // Niente che cambi la macchina o risalga le cartelle: `@`, `\`, `//`, `..`,
+  // e le loro forme codificate.
+  if (/[@\\#]|\/\/|(^|\/)\.\.?(\/|$)|%2e|%2f|%5c|%40/i.test(percorso)) return 'percorso non ammesso';
+  const resto = percorso.slice('/api/hub/'.length);
+  if (LETTURE.has(method)) return null;
+  if (resto.startsWith('brain/')) return elenco.brain.includes(method) ? null : `${method} verso il Brain non ammesso`;
+  return elenco.scritture.some(([m, re]) => m === method && re.test(resto)) ? null : `${method} ${resto} non è una scrittura della PWA`;
+}
+
 // ── Forward HTTP verso l'hub locale ──────────────────────────────────────────
 
 /**
@@ -132,7 +201,12 @@ function createBridgeClient({
  */
 function forwardToHub(hubUrl, { method, path, headers = {}, body = null }) {
   return new Promise((resolve, reject) => {
-    const u = new URL(hubUrl + path);
+    const u = new URL(path, hubUrl);
+    // La richiesta va all'Hub e solo lì, qualunque cosa dica il percorso.
+    if (u.origin !== new URL(hubUrl).origin) {
+      reject(new Error('percorso fuori dall\'Hub'));
+      return;
+    }
     const lib = u.protocol === 'https:' ? https : http;
 
     const reqHeaders = {
@@ -173,7 +247,7 @@ function forwardToHub(hubUrl, { method, path, headers = {}, body = null }) {
   });
 }
 
-module.exports = { createBridgeClient, forwardToHub };
+module.exports = { createBridgeClient, forwardToHub, richiestaNonAmmessa, elencoPwa };
 
 // ── Entry point ──────────────────────────────────────────────────────────────
 

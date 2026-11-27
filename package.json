@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/bridge.test.js"
+    "test": "node test/bridge.test.js && node test/ponte-ammette.test.js"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
