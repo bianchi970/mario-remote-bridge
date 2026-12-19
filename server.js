@@ -243,6 +243,6 @@ if (require.main === module) {
     relayHost:      process.env.RELAY_HOST                || '127.0.0.1',
     agentToken:     AGENT_TOKEN,
     relayToken:     RELAY_TOKEN,
-    relayTimeoutMs: parseInt(process.env.RELAY_TIMEOUT_MS || '10000', 10),
+    relayTimeoutMs: parseInt(process.env.RELAY_TIMEOUT_MS || '14000', 10),
   });
 }
