@@ -62,6 +62,8 @@ async function run() {
     && no('GET', '//192.168.1.1/api/hub/x') !== null && no('GET', '/api/hub/%2e%2e/admin') !== null
     && no('GET', '/api/hub/../health') !== null);
   ok('PA-10 ⛔ un metodo verso il Brain che la PWA non usa no', no('DELETE', '/api/hub/brain/x') !== null);
+  // La chiave PRIVATA WireGuard non esce dal ponte: è `solo_in_casa` (19/12/2026, R-A3).
+  ok('PA-12 ⛔ rigenerare il QR WireGuard dal VPS no', no('POST', '/api/hub/wireguard/regenerate-qr') !== null);
   ok('PA-11 senza elenco: le letture sì, le scritture no',
     richiestaNonAmmessa({ method: 'GET', path: '/api/hub/devices' }, { brain: [], scritture: [] }) === null
     && richiestaNonAmmessa({ method: 'POST', path: '/api/hub/auth/login' }, { brain: [], scritture: [] }) !== null);
